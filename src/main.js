@@ -429,6 +429,13 @@ let poseAt = 0;
 let pose = null;
 let worldPose = null;
 let startingCamera = false;
+function cameraStartupTimeout(promise, step, ms = 20000) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${step}超时，请检查摄像头或刷新后重试。`)), ms); }),
+  ]).finally(() => clearTimeout(timer));
+}
 const video = document.querySelector('#video');
 video.addEventListener('loadedmetadata', updateCameraFraming);
 const landmarkCanvas = document.querySelector('#landmarks');
@@ -457,31 +464,43 @@ async function startCamera() {
   const button = document.querySelector('#camera-button'); button.disabled = true; button.querySelector('span').textContent = '正在准备识别…';
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('当前浏览器不支持摄像头，请使用本机 localhost 或 HTTPS 下的 Chrome / Edge。');
-    const nextStream = await navigator.mediaDevices.getUserMedia(cameraCaptureConstraints());
+    let streamAbandoned = false;
+    const pendingStream = navigator.mediaDevices.getUserMedia(cameraCaptureConstraints());
+    pendingStream.then((lateStream) => { if (streamAbandoned) lateStream.getTracks().forEach((track) => track.stop()); }, () => {});
+    let nextStream;
+    try { nextStream = await cameraStartupTimeout(pendingStream, '请求摄像头'); }
+    catch (error) { streamAbandoned = true; throw error; }
     if (session !== cameraSession) { nextStream.getTracks().forEach((track) => track.stop()); return; }
     stream = nextStream;
     stream.getVideoTracks().forEach(track => track.addEventListener('ended', () => { if (session === cameraSession) stopCamera(); }));
-    cameraCaptureStatus.textContent = await useWidestCamera(stream.getVideoTracks()[0]);
+    cameraCaptureStatus.textContent = await cameraStartupTimeout(useWidestCamera(stream.getVideoTracks()[0]), '设置镜头').catch(() => '镜头广角不可用 · 已保留完整采集画面');
     if (session !== cameraSession) return;
-    video.srcObject = stream; await video.play();
+    video.srcObject = stream;
+    await cameraStartupTimeout(video.play(), '启动视频');
+    document.querySelector('#camera-preview').hidden = false;
+    container.classList.add('camera-active');
+    document.querySelector('#app').classList.add('is-interacting');
+    document.querySelector('#tracking-label').textContent = '画面已开启 · 正在加载识别模型…';
     if (!detector) {
       const { PoseLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
-      const vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.32/wasm');
-      detector = await PoseLandmarker.createFromOptions(vision, { baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task', delegate: 'CPU' }, runningMode: 'VIDEO', numPoses: 1 });
+      const vision = await cameraStartupTimeout(FilesetResolver.forVisionTasks('/mediapipe/wasm'), '加载识别程序');
+      let abandoned = false;
+      const pendingDetector = PoseLandmarker.createFromOptions(vision, { baseOptions: { modelAssetPath: '/mediapipe/models/pose_landmarker_lite.task', delegate: 'CPU' }, runningMode: 'VIDEO', numPoses: 1 });
+      pendingDetector.then((result) => { if (abandoned) result.close(); }, () => {});
+      try { detector = await cameraStartupTimeout(pendingDetector, '加载识别模型'); }
+      catch (error) { abandoned = true; throw error; }
     }
     if (session !== cameraSession) return;
     state.camera = true; state.demo = false; state.paused = false; state.tracking = false; lastSeen = 0; lastVideoTime = -1;
     startLiveFace();
-    document.querySelector('#camera-preview').hidden = false;
-    container.classList.add('camera-active');
-    document.querySelector('#app').classList.add('is-interacting');
+    document.querySelector('#tracking-label').textContent = '等待识别 · 请正面站好';
     button.querySelector('span').textContent = '关闭摄像头';
     button.setAttribute('aria-pressed', 'true');
     document.querySelector('#pause').textContent = 'Ⅱ'; updateMode();
   } catch (error) {
     if (session !== cameraSession) return;
     stopCamera();
-    const message = error.name === 'NotAllowedError' ? '摄像头权限未开启，你仍可以使用演示动作。' : error.name === 'NotFoundError' ? '未找到摄像头，你仍可以使用演示动作。' : '摄像头或识别模型未能启动，请检查设备和模型下载网络。你仍可以使用演示动作。';
+    const message = error.name === 'NotAllowedError' ? '摄像头权限未开启，你仍可以使用演示动作。' : error.name === 'NotFoundError' ? '未找到摄像头，你仍可以使用演示动作。' : `摄像头或识别模型未能启动：${error.message || '请检查设备'}。可再次点击重试。`;
     toast(message); console.warn('Camera initialization failed:', error);
   } finally { if (session === cameraSession) { button.disabled = false; startingCamera = false; } }
 }
