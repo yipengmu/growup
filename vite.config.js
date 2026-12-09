@@ -6,6 +6,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('/node_modules/three/')) return 'three-vendor';
+          if (id.includes('/node_modules/@mediapipe/tasks-vision/')) return 'pose-vendor';
         },
       },
     },

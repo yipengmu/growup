@@ -9,6 +9,9 @@ import { faceCrop } from './face-crop.js';
 import { cameraCaptureConstraints, useWidestCamera } from './camera-capture.js';
 import { createFruitStage } from './fruit-stage.js';
 import { createCareerEnvironment } from './career-environment.js';
+import { modelAssetPath, poseFileset } from './pose-assets.js';
+import { preparePoseCache } from './pose-cache.js';
+const poseCacheReady = import.meta.env.PROD ? preparePoseCache() : Promise.resolve(false);
 let fruitStage;
 
 const careers = [
@@ -482,10 +485,11 @@ async function startCamera() {
     document.querySelector('#app').classList.add('is-interacting');
     document.querySelector('#tracking-label').textContent = '画面已开启 · 正在加载识别模型…';
     if (!detector) {
+      await poseCacheReady;
       const { PoseLandmarker, FilesetResolver } = await import('@mediapipe/tasks-vision');
-      const vision = await cameraStartupTimeout(FilesetResolver.forVisionTasks('/mediapipe/wasm'), '加载识别程序');
+      const vision = await cameraStartupTimeout(poseFileset(FilesetResolver), '加载识别程序');
       let abandoned = false;
-      const pendingDetector = PoseLandmarker.createFromOptions(vision, { baseOptions: { modelAssetPath: '/mediapipe/models/pose_landmarker_lite.task', delegate: 'CPU' }, runningMode: 'VIDEO', numPoses: 1 });
+      const pendingDetector = PoseLandmarker.createFromOptions(vision, { baseOptions: { modelAssetPath, delegate: 'CPU' }, runningMode: 'VIDEO', numPoses: 1 });
       pendingDetector.then((result) => { if (abandoned) result.close(); }, () => {});
       try { detector = await cameraStartupTimeout(pendingDetector, '加载识别模型'); }
       catch (error) { abandoned = true; throw error; }
