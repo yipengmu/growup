@@ -25,7 +25,8 @@ function canStore(response, pathname) {
   const type = response.headers.get('content-type')?.split(';')[0].trim();
   if (pathname.endsWith('.wasm')) return type === 'application/wasm';
   if (pathname.endsWith('.js')) return /^(?:application|text)\/(?:javascript|ecmascript)$/.test(type);
-  return type === 'application/octet-stream';
+  // .task has no standard MIME mapping on many static hosts (including preview).
+  return !type || type === 'application/octet-stream';
 }
 
 async function cachedAsset(event, url) {

@@ -107,6 +107,15 @@ test('failed downloads and HTML fallback responses are not cached', async () => 
   assert.equal(sw.entries.size, 0);
 });
 
+test('model responses without a MIME mapping are cached on static hosts', async () => {
+  const sw = worker();
+  sw.respondWith(new Response(new Uint8Array([1, 2, 3])));
+  await sw.get(model);
+  sw.setOffline();
+  assert.deepEqual(new Uint8Array(await (await sw.get(model)).arrayBuffer()), new Uint8Array([1, 2, 3]));
+  assert.equal(sw.requests.length, 1);
+});
+
 test('worker caches vendor and both WASM loaders, and ignores unrelated requests', async () => {
   const sw = worker();
   sw.respondWith(new Response('script', { headers: { 'content-type': 'text/javascript; charset=utf-8' } }));
